@@ -861,7 +861,8 @@ server <- function(input, output, session) {
   nca_rv <- reactiveValues(
     raw       = NULL,   # uploaded data.frame
     formatted = NULL,   # standardised NONMEM-style table
-    results   = NULL    # tidy NCA results
+    results   = NULL,   # tidy NCA results
+    annot     = NULL    # per-subject plot annotations (Cmax, lambda_z fit)
   )
 
   # ── Read upload (CSV or Excel) ──────────────────────────────────────────────
@@ -887,6 +888,7 @@ server <- function(input, output, session) {
     nca_rv$raw       <- df
     nca_rv$formatted <- NULL
     nca_rv$results   <- NULL
+    nca_rv$annot     <- NULL
     showNotification(sprintf("Loaded %d rows × %d columns.",
                              nrow(df), ncol(df)), type = "message")
   })
@@ -1004,6 +1006,7 @@ server <- function(input, output, session) {
     req(fmt)
     nca_rv$formatted <- fmt
     nca_rv$results   <- NULL
+    nca_rv$annot     <- NULL
     nav_select("nca_phase", "nca_format_panel")
     showNotification(sprintf(
       "Formatted: %d subjects, %d doses, %d observations (%d BLQ, %d > ULOQ).",
@@ -1034,8 +1037,13 @@ server <- function(input, output, session) {
   output$nca_formatted_table <- renderDT({
     req(nca_rv$formatted)
     df <- nca_rv$formatted
+    # Display standardised units in the headers (data is always h / ng·mL / ng)
+    disp <- names(df)
+    disp[disp == "TIME"] <- "TIME (h)"
+    disp[disp == "CONC"] <- "CONC (ng/mL)"
+    disp[disp == "DOSE"] <- "DOSE (ng)"
     dt <- datatable(
-      df, editable = TRUE, rownames = FALSE,
+      df, editable = TRUE, rownames = FALSE, colnames = disp,
       options = list(pageLength = 25, scrollX = TRUE),
       class   = "compact stripe"
     )
@@ -1097,6 +1105,7 @@ server <- function(input, output, session) {
         })
       req(out)
       nca_rv$results <- out$results
+      nca_rv$annot   <- out$annot
     })
     nav_select("nca_phase", "nca_results_panel")
     showNotification("NCA complete.", type = "message")
@@ -1139,4 +1148,106 @@ server <- function(input, output, session) {
       write.csv(nca_rv$results, file, row.names = FALSE)
     }
   )
+
+  # ── Conc-time profile plots (Profiles + Compare sub-tabs) ───────────────────
+  # Populate the subject selectors whenever a formatted table is (re)generated.
+  observeEvent(nca_rv$formatted, {
+    req(nca_rv$formatted)
+    ids <- sort(unique(nca_rv$formatted$ID))
+    updateSelectInput(session, "nca_profile_id", choices = ids, selected = ids[1])
+    updateSelectizeInput(session, "nca_compare_ids", choices = ids,
+                         selected = utils::head(ids, min(3L, length(ids))))
+  })
+
+  output$nca_profiles_status <- renderUI({
+    if (is.null(nca_rv$formatted)) {
+      div(class = "alert alert-info",
+          bsicons::bs_icon("info-circle"),
+          " Generate the formatted table first, then view per-subject concentration–time profiles here.")
+    } else if (is.null(nca_rv$annot)) {
+      div(class = "alert alert-secondary py-2",
+          bsicons::bs_icon("graph-up"),
+          " Showing observed profiles. Run NCA to overlay Cmax and the λz terminal-fit line.")
+    } else {
+      div(class = "alert alert-success py-2",
+          bsicons::bs_icon("check-circle"),
+          " Cmax (orange) and the λz terminal fit (dashed) are overlaid. Switch to semi-log to inspect the elimination phase.")
+    }
+  })
+
+  output$nca_compare_status <- renderUI({
+    if (is.null(nca_rv$formatted)) {
+      div(class = "alert alert-info",
+          bsicons::bs_icon("info-circle"),
+          " Generate the formatted table first, then overlay multiple subjects here.")
+    } else {
+      div(class = "alert alert-secondary py-2",
+          bsicons::bs_icon("layers"),
+          " Select subjects to overlay. Toggle semi-log for terminal-phase comparison.")
+    }
+  })
+
+  # Single-subject profile, with optional Cmax + lambda_z annotations
+  output$nca_profile_plot <- renderPlotly({
+    req(nca_rv$formatted, input$nca_profile_id)
+    df  <- nca_rv$formatted
+    obs <- df[df$EVID == 0L & as.character(df$ID) == input$nca_profile_id &
+                !is.na(df$CONC), c("TIME", "CONC"), drop = FALSE]
+    req(nrow(obs) > 0)
+    obs <- obs[order(obs$TIME), , drop = FALSE]
+    logscale <- identical(input$nca_profile_scale, "log")
+
+    p <- plot_ly(obs, x = ~TIME, y = ~CONC, type = "scatter", mode = "lines+markers",
+                 name = paste("Subject", input$nca_profile_id),
+                 line = list(color = "#0072B2"), marker = list(color = "#0072B2"))
+
+    if (!is.null(nca_rv$annot)) {
+      a <- nca_rv$annot[as.character(nca_rv$annot$ID) == input$nca_profile_id, , drop = FALSE]
+      if (nrow(a) == 1) {
+        if (!is.null(a[["cmax"]]) && !is.na(a[["cmax"]]) &&
+            !is.null(a[["tmax"]]) && !is.na(a[["tmax"]])) {
+          p <- add_markers(p, x = a[["tmax"]], y = a[["cmax"]], name = "Cmax",
+                           marker = list(color = "#D55E00", size = 11,
+                                         symbol = "circle-open",
+                                         line = list(width = 2)))
+        }
+        if (!is.null(a[["lambda.z"]]) && !is.na(a[["lambda.z"]]) &&
+            !is.null(a[["clast.pred"]]) && !is.na(a[["clast.pred"]]) &&
+            !is.null(a[["lambda.z.time.last"]]) && !is.na(a[["lambda.z.time.last"]])) {
+          t1 <- a[["lambda.z.time.last"]]
+          t0 <- if (!is.null(a[["lambda.z.time.first"]]) &&
+                    !is.na(a[["lambda.z.time.first"]])) a[["lambda.z.time.first"]] else t1
+          tt <- seq(t0, t1, length.out = 25)
+          cc <- a[["clast.pred"]] * exp(-a[["lambda.z"]] * (tt - t1))
+          p <- add_lines(p, x = tt, y = cc, name = "λz fit",
+                         line = list(color = "#E69F00", dash = "dash", width = 2))
+        }
+      }
+    }
+    layout(p,
+           xaxis = list(title = "Time (h)"),
+           yaxis = list(title = "Concentration (ng/mL)",
+                        type = if (logscale) "log" else "linear"),
+           legend = list(orientation = "h", y = -0.2))
+  })
+
+  # Overlay of multiple subjects
+  output$nca_compare_plot <- renderPlotly({
+    req(nca_rv$formatted, input$nca_compare_ids)
+    df  <- nca_rv$formatted
+    obs <- df[df$EVID == 0L & as.character(df$ID) %in% input$nca_compare_ids &
+                !is.na(df$CONC), c("ID", "TIME", "CONC"), drop = FALSE]
+    req(nrow(obs) > 0)
+    obs <- obs[order(obs$ID, obs$TIME), , drop = FALSE]
+    obs$ID <- factor(as.character(obs$ID))
+    logscale <- identical(input$nca_compare_scale, "log")
+
+    p <- plot_ly(obs, x = ~TIME, y = ~CONC, color = ~ID,
+                 type = "scatter", mode = "lines+markers")
+    layout(p,
+           xaxis = list(title = "Time (h)"),
+           yaxis = list(title = "Concentration (ng/mL)",
+                        type = if (logscale) "log" else "linear"),
+           legend = list(title = list(text = "Subject")))
+  })
 }

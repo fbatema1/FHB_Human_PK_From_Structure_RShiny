@@ -487,6 +487,45 @@ ui <- page_navbar(
           )
         ),
 
+        # Profiles — one conc-time plot per subject (searchable dropdown)
+        nav_panel(
+          title = tagList(bsicons::bs_icon("graph-up"), " Profiles"),
+          value = "nca_profiles_panel",
+          div(
+            class = "p-2",
+            uiOutput("nca_profiles_status"),
+            div(
+              class = "d-flex align-items-end gap-3 mb-2 flex-wrap",
+              div(style = "min-width:220px;",
+                  selectInput("nca_profile_id", "Subject", choices = NULL, width = "100%")),
+              radioButtons("nca_profile_scale", "Y-axis",
+                           choices = c("Linear" = "linear", "Semi-log" = "log"),
+                           selected = "linear", inline = TRUE)
+            ),
+            plotlyOutput("nca_profile_plot", height = "460px")
+          )
+        ),
+
+        # Compare — overlay multiple subjects on one plot
+        nav_panel(
+          title = tagList(bsicons::bs_icon("layers"), " Compare"),
+          value = "nca_compare_panel",
+          div(
+            class = "p-2",
+            uiOutput("nca_compare_status"),
+            div(
+              class = "d-flex align-items-end gap-3 mb-2 flex-wrap",
+              div(style = "min-width:320px; flex:1;",
+                  selectizeInput("nca_compare_ids", "Subjects (select multiple)",
+                                 choices = NULL, multiple = TRUE, width = "100%")),
+              radioButtons("nca_compare_scale", "Y-axis",
+                           choices = c("Linear" = "linear", "Semi-log" = "log"),
+                           selected = "linear", inline = TRUE)
+            ),
+            plotlyOutput("nca_compare_plot", height = "460px")
+          )
+        ),
+
         # Phase 2 — NCA results
         nav_panel(
           title = tagList(bsicons::bs_icon("clipboard-data"), " NCA Results"),
