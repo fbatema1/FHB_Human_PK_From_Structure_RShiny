@@ -889,6 +889,10 @@ server <- function(input, output, session) {
     nca_rv$formatted <- NULL
     nca_rv$results   <- NULL
     nca_rv$annot     <- NULL
+    # Clear plot subject selectors so stale IDs/profiles don't carry over
+    updateSelectInput(session,    "nca_profile_id",  choices = character(0))
+    updateSelectizeInput(session, "nca_compare_ids", choices = character(0),
+                         selected = character(0))
     showNotification(sprintf("Loaded %d rows × %d columns.",
                              nrow(df), ncol(df)), type = "message")
   })
@@ -1189,20 +1193,22 @@ server <- function(input, output, session) {
 
   # Single-subject profile, with optional Cmax + lambda_z annotations
   output$nca_profile_plot <- renderPlotly({
-    req(nca_rv$formatted, input$nca_profile_id)
-    df  <- nca_rv$formatted
-    obs <- df[df$EVID == 0L & as.character(df$ID) == input$nca_profile_id &
+    df <- nca_rv$formatted; id <- input$nca_profile_id
+    # Return an empty plot (not req()) so a stale profile/Cmax is actively cleared
+    # when a new file is uploaded or the table reset.
+    if (is.null(df) || is.null(id) || !nzchar(as.character(id))) return(plotly_empty())
+    obs <- df[df$EVID == 0L & as.character(df$ID) == id &
                 !is.na(df$CONC), c("TIME", "CONC"), drop = FALSE]
-    req(nrow(obs) > 0)
+    if (nrow(obs) == 0) return(plotly_empty())
     obs <- obs[order(obs$TIME), , drop = FALSE]
     logscale <- identical(input$nca_profile_scale, "log")
 
     p <- plot_ly(obs, x = ~TIME, y = ~CONC, type = "scatter", mode = "lines+markers",
-                 name = paste("Subject", input$nca_profile_id),
+                 name = paste("Subject", id),
                  line = list(color = "#0072B2"), marker = list(color = "#0072B2"))
 
     if (!is.null(nca_rv$annot)) {
-      a <- nca_rv$annot[as.character(nca_rv$annot$ID) == input$nca_profile_id, , drop = FALSE]
+      a <- nca_rv$annot[as.character(nca_rv$annot$ID) == id, , drop = FALSE]
       if (nrow(a) == 1) {
         if (!is.null(a[["cmax"]]) && !is.na(a[["cmax"]]) &&
             !is.null(a[["tmax"]]) && !is.na(a[["tmax"]])) {
@@ -1233,11 +1239,11 @@ server <- function(input, output, session) {
 
   # Overlay of multiple subjects
   output$nca_compare_plot <- renderPlotly({
-    req(nca_rv$formatted, input$nca_compare_ids)
-    df  <- nca_rv$formatted
-    obs <- df[df$EVID == 0L & as.character(df$ID) %in% input$nca_compare_ids &
+    df <- nca_rv$formatted; ids <- input$nca_compare_ids
+    if (is.null(df) || is.null(ids) || length(ids) == 0) return(plotly_empty())
+    obs <- df[df$EVID == 0L & as.character(df$ID) %in% ids &
                 !is.na(df$CONC), c("ID", "TIME", "CONC"), drop = FALSE]
-    req(nrow(obs) > 0)
+    if (nrow(obs) == 0) return(plotly_empty())
     obs <- obs[order(obs$ID, obs$TIME), , drop = FALSE]
     obs$ID <- factor(as.character(obs$ID))
     logscale <- identical(input$nca_compare_scale, "log")
