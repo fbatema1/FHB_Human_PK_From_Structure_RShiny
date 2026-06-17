@@ -541,6 +541,83 @@ ui <- page_navbar(
     )
   ),   # end NCA nav_panel
 
+  # ── PopPK tab ────────────────────────────────────────────────────────────────
+  nav_panel(
+    title = tagList(bsicons::bs_icon("diagram-2"), " PopPK"),
+    value = "poppk_tab",
+
+    layout_sidebar(
+      fillable = TRUE,
+
+      sidebar = sidebar(
+        width = 340,
+        bg    = CLR$bg,
+
+        tags$h6(bsicons::bs_icon("1-circle-fill"), " Data",
+                class = "fw-bold text-primary mt-1"),
+        uiOutput("poppk_data_status"),
+
+        tags$hr(),
+        tags$h6(bsicons::bs_icon("2-circle-fill"), " Structural model",
+                class = "fw-bold text-primary"),
+        selectInput("poppk_structure", "Compartments",
+                    choices = c("1-compartment" = "1cmt",
+                                "2-compartment" = "2cmt")),
+        selectInput("poppk_route", "Administration",
+                    choices = c("IV" = "iv", "Oral / extravascular" = "oral")),
+        selectInput("poppk_error", "Residual error",
+                    choices = c("Proportional" = "prop",
+                                "Additive"     = "add",
+                                "Combined (add + prop)" = "combined")),
+        tags$p(class = "text-muted", style = "font-size:0.78rem;",
+               "Wadhams writes a starting model with initial estimates seeded from your NCA. ",
+               "Edit the code freely before fitting."),
+        actionButton("poppk_generate",
+                     tagList(bsicons::bs_icon("magic"), " Generate model"),
+                     class = "btn-primary w-100")
+      ),
+
+      navset_card_tab(
+        id = "poppk_phase",
+
+        # Model code (editable)
+        nav_panel(
+          title = tagList(bsicons::bs_icon("code-square"), " Model"),
+          value = "poppk_model_panel",
+          div(
+            class = "p-2",
+            uiOutput("poppk_model_status"),
+            tags$label("nlmixr2 / rxode2 model — edit as needed:",
+                       class = "form-label fw-semibold"),
+            tags$textarea(
+              id = "poppk_model_code", class = "form-control font-monospace",
+              rows = 22, style = "font-size:0.8rem; white-space:pre;"
+            ),
+            div(class = "mt-3 d-flex gap-2",
+                actionButton("poppk_fit",
+                             tagList(bsicons::bs_icon("play-fill"), " Fit model"),
+                             class = "btn-success btn-sm"),
+                downloadButton("poppk_dl_model",
+                               tagList(bsicons::bs_icon("download"), " Download model code"),
+                               class = "btn-outline-secondary btn-sm"))
+          )
+        ),
+
+        # Results (param table + GOF) — populated by the fit backend
+        nav_panel(
+          title = tagList(bsicons::bs_icon("clipboard-data"), " Fit Results"),
+          value = "poppk_results_panel",
+          div(
+            class = "p-2",
+            uiOutput("poppk_results_status"),
+            DTOutput("poppk_param_table"),
+            plotlyOutput("poppk_gof_plot", height = "420px")
+          )
+        )
+      )
+    )
+  ),   # end PopPK nav_panel
+
   # ── ABOUT tab ────────────────────────────────────────────────────────────────
   nav_panel(
     title = tagList(bsicons::bs_icon("info-circle"), " About"),

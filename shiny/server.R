@@ -25,6 +25,7 @@ source("R/utils.R")
 source("R/nca_units.R")
 source("R/nca_format.R")
 source("R/nca_compute.R")
+source("R/poppk_model.R")   # PopPK: nlmixr2/rxode2 model-code generation
 
 # conformer.R requires reticulate + r3dmol — only load when available
 if (exists("HAS_RETICULATE") && HAS_RETICULATE && exists("HAS_R3DMOL") && HAS_R3DMOL) {
@@ -1255,5 +1256,101 @@ server <- function(input, output, session) {
            yaxis = list(title = "Concentration (ng/mL)",
                         type = if (logscale) "log" else "linear"),
            legend = list(title = list(text = "Subject")))
+  })
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # PopPK MODULE  (model code generation in-app; fitting → compute backend)
+  # ════════════════════════════════════════════════════════════════════════════
+  poppk_rv <- reactiveValues(results = NULL)   # fit results (param table + GOF)
+
+  # Data comes from the NCA tab's formatted table (format once, reuse)
+  output$poppk_data_status <- renderUI({
+    if (is.null(nca_rv$formatted)) {
+      div(class = "alert alert-warning py-2", style = "font-size:0.82rem;",
+          bsicons::bs_icon("exclamation-triangle"),
+          " No formatted data yet. Upload and ", tags$b("Generate"),
+          " your dataset on the ", tags$b("NCA"), " tab first — PopPK reuses it.")
+    } else {
+      n_subj <- length(unique(nca_rv$formatted$ID))
+      seeded <- !is.null(nca_rv$results)
+      div(class = "alert alert-success py-2", style = "font-size:0.82rem;",
+          bsicons::bs_icon("check-circle"),
+          sprintf(" Using formatted data: %d subject(s).%s",
+                  n_subj,
+                  if (seeded) " Initial estimates will be seeded from your NCA results."
+                  else " Run NCA for NCA-seeded initial estimates (defaults used otherwise)."))
+    }
+  })
+
+  output$poppk_model_status <- renderUI({
+    div(class = "alert alert-info py-2", style = "font-size:0.82rem;",
+        bsicons::bs_icon("info-circle"),
+        " Pick a structure in the sidebar and click ", tags$b("Generate model"),
+        ". Wadhams writes the nlmixr2 code below — review and edit it, then ",
+        tags$b("Fit model"), ".")
+  })
+
+  # Generate the starting model code (seeded from NCA where available)
+  observeEvent(input$poppk_generate, {
+    if (is.null(nca_rv$formatted)) {
+      showNotification("Format your data on the NCA tab first.", type = "warning")
+      return()
+    }
+    seed <- poppk_seed_from_nca(nca_rv$results)
+    code <- generate_poppk_model(
+      structure = input$poppk_structure %||% "1cmt",
+      route     = input$poppk_route     %||% "iv",
+      cl = seed$cl, v = seed$v,
+      q = seed$cl / 2, v2 = seed$v * 1.5, ka = 1,
+      error = input$poppk_error %||% "prop"
+    )
+    updateTextAreaInput(session, "poppk_model_code", value = code)
+    nav_select("poppk_phase", "poppk_model_panel")
+    showNotification("Starting model generated — review/edit, then Fit.", type = "message")
+  })
+
+  output$poppk_dl_model <- downloadHandler(
+    filename = function() sprintf("wadhams_poppk_model_%s.R", Sys.Date()),
+    content  = function(file) writeLines(input$poppk_model_code %||% "", file)
+  )
+
+  # Fit — runs nlmixr2 on the compute backend (async). Backend integration pending.
+  observeEvent(input$poppk_fit, {
+    req(nzchar(input$poppk_model_code %||% ""))
+    backend <- Sys.getenv("POPPK_API_BASE", "")
+    if (!nzchar(backend)) {
+      showNotification(
+        "Model is ready. Population fitting runs on the Wadhams compute backend (nlmixr2 on Railway) — integration in progress.",
+        type = "message", duration = 8)
+      nav_select("poppk_phase", "poppk_results_panel")
+      return()
+    }
+    # (Backend wired here later: POST formatted data + model code → poll → results.)
+  })
+
+  output$poppk_results_status <- renderUI({
+    if (is.null(poppk_rv$results)) {
+      div(class = "alert alert-secondary py-2",
+          bsicons::bs_icon("hourglass-split"),
+          " Fit results will appear here. Population fitting (nlmixr2/rxode2) runs on the ",
+          "Wadhams compute backend — backend integration is in progress; model generation ",
+          "and editing are live now.")
+    } else {
+      div(class = "alert alert-success py-2",
+          bsicons::bs_icon("check-circle"), " Fit complete.")
+    }
+  })
+
+  output$poppk_param_table <- renderDT({
+    req(poppk_rv$results)
+    datatable(poppk_rv$results$params, rownames = FALSE,
+              options = list(dom = "t"), class = "compact stripe")
+  })
+
+  output$poppk_gof_plot <- renderPlotly({
+    if (is.null(poppk_rv$results)) return(plotly_empty())
+    g <- poppk_rv$results$gof
+    p <- plot_ly(g, x = ~pred, y = ~obs, type = "scatter", mode = "markers")
+    layout(p, xaxis = list(title = "Predicted"), yaxis = list(title = "Observed"))
   })
 }
